@@ -6,6 +6,7 @@ using Game.Pathfind;
 using Game.Rendering;
 using Game.Vehicles;
 using RailwaySignals.Signalling;
+using System.Collections.Generic;
 using Unity.Collections;
 using Unity.Entities;
 using Unity.Mathematics;
@@ -18,6 +19,11 @@ namespace RailwaySignals.Systems
     /// A block is occupied when a train stands in it (<c>LaneObject</c>), never when one has merely
     /// claimed it: a train reserves track over its whole braking distance ahead of itself, so
     /// reading claims put a signal to danger seconds before the train it was admitting arrived.
+    /// </para>
+    /// <para>
+    /// A signal with a train booked over it is blocked only by that train's own road, so trains
+    /// booked into different platforms beyond a station's crossovers do not hold each other. A
+    /// signal with none reads its whole block, worst case.
     /// </para>
     /// <para>
     /// Speed follows the road a train is actually booked over, read from its path. A signal with no
@@ -35,6 +41,50 @@ namespace RailwaySignals.Systems
             public int m_Successor;
 
             public SignalSpeed m_Speed;
+
+            /// <summary>The train the road is set for.</summary>
+            public Entity m_Train;
+
+            /// <summary>Lanes of the road through the block, indexed into <see cref="m_RouteLanes"/>.</summary>
+            public int2 m_Lanes;
+
+            /// <summary>
+            /// Another train stands on the road or fouls it, or it fouls a road already granted. Such
+            /// a road is never granted, so it books nothing and the signal stays at danger.
+            /// </summary>
+            public bool m_Blocked;
+        }
+
+        /// <summary>A train's road over the first signal in front of it, before it is granted or refused.</summary>
+        private struct RouteRequest
+        {
+            public int m_Site;
+
+            /// <summary>Metres from the train's front to the signal.</summary>
+            public float m_Distance;
+
+            /// <summary>The train was granted a road over this same signal last pass.</summary>
+            public bool m_Kept;
+
+            public RouteData m_Route;
+        }
+
+        private struct RoutePriority : IComparer<RouteRequest>
+        {
+            public int Compare(RouteRequest a, RouteRequest b)
+            {
+                int order = SignalRules.CompareRoutePriority(a.m_Kept, a.m_Distance, b.m_Kept, b.m_Distance);
+                // Entity index settles ties so the order holds steady from one pass to the next
+                return order != 0 ? order : a.m_Route.m_Train.Index.CompareTo(b.m_Route.m_Train.Index);
+            }
+        }
+
+        /// <summary>One lane of a train's road, and how far the train's front is from the end of it.</summary>
+        private struct RoadStep
+        {
+            public DirectedLane m_Lane;
+
+            public float m_Distance;
         }
 
         /// <summary>
@@ -94,12 +144,21 @@ namespace RailwaySignals.Systems
 
         private ComponentLookup<PathOwner> m_PathOwnerData;
 
+        private ComponentLookup<Game.Net.Curve> m_CurveData;
+
+        private ComponentLookup<Controller> m_ControllerData;
+
         /// <summary>
-        /// Lanes a train has a road booked over, mapped to the site that admits it into them.
-        /// First writer wins, which is how two trains wanting the same section are arbitrated: the
-        /// one whose booking landed first keeps its road and the other's signal stays at danger.
+        /// Lanes of every granted road, mapped to the site that admits a train into them. A road is
+        /// only granted when none of its lanes, nor any track fouling them, is booked already.
         /// </summary>
         private NativeParallelHashMap<Entity, int> m_BookedBy;
+
+        /// <summary>Lanes of every road set this pass, granted or refused, through <see cref="RouteData.m_Lanes"/>.</summary>
+        private NativeList<Entity> m_RouteLanes;
+
+        /// <summary>The site each train was granted a road over on the last pass.</summary>
+        private NativeParallelHashMap<Entity, int> m_GrantedSite;
 
         /// <summary>How many consecutive passes each signal has been holding a train, by site index.</summary>
         private NativeParallelHashMap<int, int> m_HoldPasses;
@@ -130,6 +189,10 @@ namespace RailwaySignals.Systems
             m_CurrentLaneData = GetComponentLookup<TrainCurrentLane>(isReadOnly: true);
             m_PathElements = GetBufferLookup<PathElement>(isReadOnly: true);
             m_PathOwnerData = GetComponentLookup<PathOwner>(isReadOnly: true);
+            m_CurveData = GetComponentLookup<Game.Net.Curve>(isReadOnly: true);
+            m_ControllerData = GetComponentLookup<Controller>(isReadOnly: true);
+            m_RouteLanes = new NativeList<Entity>(256, Allocator.Persistent);
+            m_GrantedSite = new NativeParallelHashMap<Entity, int>(64, Allocator.Persistent);
             m_RouteBySite = new NativeParallelHashMap<int, RouteData>(64, Allocator.Persistent);
             m_HoldPasses = new NativeParallelHashMap<int, int>(64, Allocator.Persistent);
             m_BookedBy = new NativeParallelHashMap<Entity, int>(256, Allocator.Persistent);
@@ -140,6 +203,8 @@ namespace RailwaySignals.Systems
             m_RouteBySite.Dispose();
             m_HoldPasses.Dispose();
             m_BookedBy.Dispose();
+            m_RouteLanes.Dispose();
+            m_GrantedSite.Dispose();
             base.OnDestroy();
         }
 
@@ -164,6 +229,8 @@ namespace RailwaySignals.Systems
             m_CurrentLaneData.Update(this);
             m_PathElements.Update(this);
             m_PathOwnerData.Update(this);
+            m_CurveData.Update(this);
+            m_ControllerData.Update(this);
 
             FindSetRoutes(ref network);
             FindBlockedSignals(ref network);
@@ -172,9 +239,9 @@ namespace RailwaySignals.Systems
         }
 
         /// <summary>
-        /// Prices the road each train has set over the signal in front of it, keyed by site index.
-        /// A signal with no train routed over it gets no entry, and then weighs every road out of
-        /// its block instead.
+        /// Prices the road each train has set over the signal in front of it, keyed by site index,
+        /// and grants or refuses it. A signal with no train routed over it gets no entry, and then
+        /// weighs every road out of its block instead.
         /// <para>
         /// The road has to be read from two buffers in turn. TrainNavigationLane holds the lanes
         /// immediately ahead, but is trimmed from the front as the train advances, so it loses the
@@ -184,27 +251,39 @@ namespace RailwaySignals.Systems
         /// instead is no help either: PathUtils.TrimPath deletes consumed elements outright when a
         /// train picks up the next leg of its line.
         /// </para>
+        /// <para>
+        /// Roads are granted in priority order, and one that is occupied or fouls a road already
+        /// granted books nothing. Checking each road against every other booking regardless of
+        /// order refuses both of two crossing roads, and the trains wait on each other until the
+        /// hold times out, which is what a scissors crossover at a station throat does to every pair
+        /// of trains passing through it.
+        /// </para>
         /// </summary>
         private void FindSetRoutes(ref SignalNetwork network)
         {
             m_RouteBySite.Clear();
             m_BookedBy.Clear();
+            m_RouteLanes.Clear();
             NativeArray<Entity> trains = m_TrainQuery.ToEntityArray(Allocator.Temp);
-            var road = new NativeList<DirectedLane>(32, Allocator.Temp);
+            var road = new NativeList<RoadStep>(32, Allocator.Temp);
+            var requests = new NativeList<RouteRequest>(trains.Length, Allocator.Temp);
 
             for (int i = 0; i < trains.Length; i++)
             {
                 CollectRoadAhead(trains[i], ref road);
 
                 int siteIndex = -1;
-                var route = new RouteData { m_Successor = -1, m_Speed = SignalSpeed.Normal };
+                float distance = 0f;
+                int laneStart = m_RouteLanes.Length;
+                var route = new RouteData { m_Successor = -1, m_Speed = SignalSpeed.Normal, m_Train = trains[i] };
                 for (int j = 0; j < road.Length; j++)
                 {
-                    DirectedLane lane = road[j];
+                    DirectedLane lane = road[j].m_Lane;
                     bool isSite = network.m_SiteByApproach.TryGetValue(lane, out int site);
                     if (isSite && siteIndex < 0)
                     {
                         siteIndex = site;
+                        distance = road[j].m_Distance;
                         continue;
                     }
                     if (siteIndex < 0)
@@ -217,29 +296,117 @@ namespace RailwaySignals.Systems
                     {
                         route.m_Speed = SignalSpeed.Medium;
                     }
-                    // Booked to the signal that admits the train here, so that signal is not held
-                    // by its own train while every other signal reading over this lane is.
-                    m_BookedBy.TryAdd(lane.m_Lane, siteIndex);
+                    m_RouteLanes.Add(lane.m_Lane);
                     if (isSite)
                     {
                         route.m_Successor = site;
                         break;
                     }
                 }
-                if (siteIndex >= 0 && !m_RouteBySite.ContainsKey(siteIndex))
+                // Nothing read past the signal says nothing about the road, so the signal is left
+                // to read its whole block
+                if (m_RouteLanes.Length == laneStart)
                 {
-                    m_RouteBySite.Add(siteIndex, route);
+                    continue;
                 }
+                route.m_Lanes = new int2(laneStart, m_RouteLanes.Length - laneStart);
+                requests.Add(new RouteRequest
+                {
+                    m_Site = siteIndex,
+                    m_Distance = distance,
+                    m_Kept = m_GrantedSite.TryGetValue(trains[i], out int granted) && granted == siteIndex,
+                    m_Route = route
+                });
             }
 
+            requests.Sort(new RoutePriority());
+            m_GrantedSite.Clear();
+            for (int i = 0; i < requests.Length; i++)
+            {
+                RouteRequest request = requests[i];
+                // Already set for the train ahead of this one on the same approach
+                if (m_RouteBySite.ContainsKey(request.m_Site))
+                {
+                    continue;
+                }
+                RouteData route = request.m_Route;
+                route.m_Blocked = IsRoadOccupied(route) || FoulsBooking(route);
+                if (!route.m_Blocked)
+                {
+                    for (int j = route.m_Lanes.x; j < route.m_Lanes.x + route.m_Lanes.y; j++)
+                    {
+                        // Booked to the signal that admits the train here, so that signal is not
+                        // held by its own train while every other signal reading over this lane is.
+                        m_BookedBy.TryAdd(m_RouteLanes[j], request.m_Site);
+                    }
+                    m_GrantedSite.Add(route.m_Train, request.m_Site);
+                }
+                m_RouteBySite.Add(request.m_Site, route);
+            }
+
+            requests.Dispose();
             road.Dispose();
             trains.Dispose();
+        }
+
+        /// <summary>True when a lane of the road, or any track crossing or merging with one, is booked already.</summary>
+        private bool FoulsBooking(in RouteData route)
+        {
+            for (int i = route.m_Lanes.x; i < route.m_Lanes.x + route.m_Lanes.y; i++)
+            {
+                Entity lane = m_RouteLanes[i];
+                if (m_BookedBy.ContainsKey(lane))
+                {
+                    return true;
+                }
+                if (!m_LaneOverlaps.TryGetBuffer(lane, out DynamicBuffer<LaneOverlap> overlaps))
+                {
+                    continue;
+                }
+                for (int j = 0; j < overlaps.Length; j++)
+                {
+                    if (m_TrackLaneData.HasComponent(overlaps[j].m_Other) && m_BookedBy.ContainsKey(overlaps[j].m_Other))
+                    {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// True when a train other than the one the road is set for stands on the road, or on track
+        /// crossing or merging with it. Merges count here, unlike over a whole block, because the
+        /// lanes merging into a road are not part of it.
+        /// </summary>
+        private bool IsRoadOccupied(in RouteData route)
+        {
+            for (int i = route.m_Lanes.x; i < route.m_Lanes.x + route.m_Lanes.y; i++)
+            {
+                Entity lane = m_RouteLanes[i];
+                if (IsLaneBusy(lane, route.m_Train))
+                {
+                    return true;
+                }
+                if (!m_LaneOverlaps.TryGetBuffer(lane, out DynamicBuffer<LaneOverlap> overlaps))
+                {
+                    continue;
+                }
+                for (int j = 0; j < overlaps.Length; j++)
+                {
+                    if (m_TrackLaneData.HasComponent(overlaps[j].m_Other) && IsLaneBusy(overlaps[j].m_Other, route.m_Train))
+                    {
+                        return true;
+                    }
+                }
+            }
+            return false;
         }
 
         /// <summary>
         /// The lanes a train will run over from where it is now, in order, as directed lanes.
         /// </summary>
-        private void CollectRoadAhead(Entity train, ref NativeList<DirectedLane> road)
+        private void CollectRoadAhead(Entity train, ref NativeList<RoadStep> road)
         {
             road.Clear();
 
@@ -254,14 +421,14 @@ namespace RailwaySignals.Systems
                 && current.m_Front.m_Lane != Entity.Null)
             {
                 float4 span = current.m_Front.m_CurvePosition;
-                road.Add(Direct(current.m_Front.m_Lane, new float2(span.x, span.w)));
+                AddStep(current.m_Front.m_Lane, new float2(span.x, span.w), ref road);
             }
 
             if (m_NavigationLanes.TryGetBuffer(train, out DynamicBuffer<TrainNavigationLane> lanes))
             {
                 for (int i = 0; i < lanes.Length; i++)
                 {
-                    road.Add(Direct(lanes[i].m_Lane, lanes[i].m_CurvePosition));
+                    AddStep(lanes[i].m_Lane, lanes[i].m_CurvePosition, ref road);
                 }
             }
             if (!m_PathElements.TryGetBuffer(train, out DynamicBuffer<PathElement> path)
@@ -271,8 +438,22 @@ namespace RailwaySignals.Systems
             }
             for (int i = math.max(0, owner.m_ElementIndex); i < path.Length; i++)
             {
-                road.Add(Direct(path[i].m_Target, path[i].m_TargetDelta));
+                AddStep(path[i].m_Target, path[i].m_TargetDelta, ref road);
             }
+        }
+
+        /// <summary>
+        /// Appends the span of a lane the train will cover. A path can also pass through targets
+        /// that are not lanes, which have no length to add.
+        /// </summary>
+        private void AddStep(Entity lane, float2 span, ref NativeList<RoadStep> road)
+        {
+            float distance = road.Length > 0 ? road[road.Length - 1].m_Distance : 0f;
+            if (m_CurveData.TryGetComponent(lane, out Game.Net.Curve curve))
+            {
+                distance += math.abs(span.y - span.x) * curve.m_Length;
+            }
+            road.Add(new RoadStep { m_Lane = Direct(lane, span), m_Distance = distance });
         }
 
         /// <summary>
@@ -303,24 +484,32 @@ namespace RailwaySignals.Systems
 
             for (int i = 0; i < network.m_Sites.Length; i++)
             {
-                int2 range = network.m_BlockRanges[i];
-                bool blocked = false;
-                for (int j = range.x; j < range.x + range.y && !blocked; j++)
+                bool blocked;
+                if (m_RouteBySite.TryGetValue(i, out RouteData route))
                 {
-                    Entity lane = network.m_BlockLanes[j].m_Lane;
-                    blocked = IsLaneClaimed(lane, i);
-                    if (blocked || !m_LaneOverlaps.TryGetBuffer(lane, out DynamicBuffer<LaneOverlap> overlaps))
+                    blocked = route.m_Blocked;
+                }
+                else
+                {
+                    blocked = false;
+                    int2 range = network.m_BlockRanges[i];
+                    for (int j = range.x; j < range.x + range.y && !blocked; j++)
                     {
-                        continue;
-                    }
-                    // A movement crossing this block on another lane conflicts with it; a movement
-                    // merging into it is already covered by the lanes of the block itself.
-                    for (int k = 0; k < overlaps.Length && !blocked; k++)
-                    {
-                        LaneOverlap overlap = overlaps[k];
-                        if ((overlap.m_Flags & merges) == 0 && m_TrackLaneData.HasComponent(overlap.m_Other))
+                        Entity lane = network.m_BlockLanes[j].m_Lane;
+                        blocked = IsLaneClaimed(lane, i);
+                        if (blocked || !m_LaneOverlaps.TryGetBuffer(lane, out DynamicBuffer<LaneOverlap> overlaps))
                         {
-                            blocked = IsLaneClaimed(overlap.m_Other, i);
+                            continue;
+                        }
+                        // A movement crossing this block on another lane conflicts with it; a movement
+                        // merging into it is already covered by the lanes of the block itself.
+                        for (int k = 0; k < overlaps.Length && !blocked; k++)
+                        {
+                            LaneOverlap overlap = overlaps[k];
+                            if ((overlap.m_Flags & merges) == 0 && m_TrackLaneData.HasComponent(overlap.m_Other))
+                            {
+                                blocked = IsLaneClaimed(overlap.m_Other, i);
+                            }
                         }
                     }
                 }
@@ -338,7 +527,7 @@ namespace RailwaySignals.Systems
         private bool IsLaneClaimed(Entity lane, int siteIndex)
         {
             bool booked = m_BookedBy.TryGetValue(lane, out int bookedBy);
-            return SignalRules.Claimed(IsLaneBusy(lane), booked, bookedBy, siteIndex);
+            return SignalRules.Claimed(IsLaneBusy(lane, Entity.Null), booked, bookedBy, siteIndex);
         }
 
         /// <summary>The slice of a site the rules read.</summary>
@@ -358,9 +547,10 @@ namespace RailwaySignals.Systems
         /// True when a train stands in the lane. Occupancy only, never a claim: a train reserves
         /// track over its whole braking distance ahead of itself, so counting reservations put the
         /// signal it was still approaching to danger seconds before it got there. LaneObject holds
-        /// a vehicle only for lanes its bogies are actually on, so nothing has to be excused here.
+        /// a vehicle only for lanes its bogies are actually on.
         /// </summary>
-        private bool IsLaneBusy(Entity lane)
+        /// <param name="except">Train whose own cars do not count, or Null to count every train.</param>
+        private bool IsLaneBusy(Entity lane, Entity except)
         {
             if (!m_LaneObjects.TryGetBuffer(lane, out DynamicBuffer<LaneObject> objects))
             {
@@ -368,7 +558,12 @@ namespace RailwaySignals.Systems
             }
             for (int i = 0; i < objects.Length; i++)
             {
-                if (m_TrainData.HasComponent(objects[i].m_LaneObject))
+                Entity car = objects[i].m_LaneObject;
+                if (!m_TrainData.HasComponent(car))
+                {
+                    continue;
+                }
+                if (!m_ControllerData.TryGetComponent(car, out Controller controller) || controller.m_Controller != except)
                 {
                     return true;
                 }
@@ -411,7 +606,8 @@ namespace RailwaySignals.Systems
         /// <para>
         /// Only <c>m_Blocked</c> is enforced, never a signal with no road at all: the one at a
         /// buffer stop is at danger for good, and holding trains for it would put every terminal
-        /// platform, siding and depot road out of reach.
+        /// platform, siding and depot road out of reach. Nor is a signal with no train routed over
+        /// it, which has no train to hold and is blocked by the worst of every road out of its block.
         /// </para>
         /// <para>
         /// The entry lanes are reserved, never the whole block, or the train already inside it
@@ -441,7 +637,7 @@ namespace RailwaySignals.Systems
 
             for (int i = 0; i < network.m_Sites.Length; i++)
             {
-                if (!network.m_Sites[i].m_Blocked)
+                if (!network.m_Sites[i].m_Blocked || !m_RouteBySite.ContainsKey(i))
                 {
                     m_HoldPasses.Remove(i);
                     continue;

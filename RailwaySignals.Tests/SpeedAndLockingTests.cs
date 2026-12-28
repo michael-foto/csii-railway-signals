@@ -70,6 +70,22 @@ namespace RailwaySignals.Tests
             // A train standing in the block is decisive whoever holds the booking.
             Assert.True(SignalRules.Claimed(occupied: true, booked: true, bookedBy: Admitting, siteIndex: Admitting));
         }
+
+        [Fact]
+        public void A_road_already_granted_is_kept_against_a_nearer_train()
+        {
+            // Two trains booked over crossing roads at a station throat both refused each other
+            // until the hold timed out. One of the two always has to win, and keep winning.
+            Assert.True(SignalRules.CompareRoutePriority(keptA: true, distanceA: 400f, keptB: false, distanceB: 10f) < 0);
+            Assert.True(SignalRules.CompareRoutePriority(keptA: false, distanceA: 10f, keptB: true, distanceB: 400f) > 0);
+        }
+
+        [Fact]
+        public void Between_new_bookings_the_nearer_train_goes_first()
+        {
+            Assert.True(SignalRules.CompareRoutePriority(keptA: false, distanceA: 50f, keptB: false, distanceB: 300f) < 0);
+            Assert.True(SignalRules.CompareRoutePriority(keptA: true, distanceA: 300f, keptB: true, distanceB: 50f) > 0);
+        }
     }
 
     /// <summary>Whether a stop aspect actually holds a train, and when it lets go.</summary>

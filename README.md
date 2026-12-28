@@ -32,6 +32,8 @@ Typical practice would have all signals with no route explicitly booked showing 
 
 Medium speed applies where the track a train is booked over turns sharply, is posted slow, or is short enough that the geometry is what limits speed, typically around diverging routes and yard pointwork.  If a signal is protecting a turnout off a main line, it will only display medium speed if a train is booked/routed into that turnout, defaulting to normal speed.
 
+A signal with a train booked over it is only held at stop by that train's own road, so trains booked into different platforms do not hold each other at a station's crossovers. Where two roads do conflict, the train already granted its road keeps it, and otherwise the train nearer its signal goes first.
+
 ## Configuration
 
 ### Trains obey signals
