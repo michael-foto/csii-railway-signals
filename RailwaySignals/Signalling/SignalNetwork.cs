@@ -55,7 +55,7 @@ namespace RailwaySignals.Signalling
         /// <summary>Centre of the track at the signal, before the post is offset to the side.</summary>
         public float3 m_TrackPosition;
 
-        /// <summary>Unit vector along the direction of travel past the signal.</summary>
+        /// <summary>Level unit vector along the direction of travel past the signal.</summary>
         public float3 m_Direction;
 
         /// <summary>Index into <see cref="SignalNetwork.m_Gantries"/>, or -1 for a line-side post.</summary>

@@ -377,7 +377,9 @@ namespace RailwaySignals.Signalling
 
         /// <summary>
         /// Puts the post beside the track on the driver's side, set back from the boundary, with its
-        /// forward axis pointing at the approaching train.
+        /// forward axis pointing at the approaching train. The line of travel is taken level, so on a
+        /// gradient the post, and any gantry squared across it, stands plumb like the overhead wiring
+        /// masts rather than square to the trackbed.
         /// </summary>
         private void GetPlacement(DirectedLane approach, float setbackMetres, out float3 position, out quaternion rotation, out float3 trackPosition, out float3 travel)
         {
@@ -387,7 +389,8 @@ namespace RailwaySignals.Signalling
             float t = approach.m_Forward ? 1f - setback : setback;
 
             trackPosition = MathUtils.Position(bezier, t);
-            float3 tangent = math.normalizesafe(MathUtils.Tangent(bezier, t), new float3(0f, 0f, 1f));
+            float3 tangent = MathUtils.Tangent(bezier, t);
+            tangent = math.normalizesafe(new float3(tangent.x, 0f, tangent.z), new float3(0f, 0f, 1f));
             travel = approach.m_Forward ? tangent : -tangent;
             float3 right = math.normalizesafe(math.cross(math.up(), travel), new float3(1f, 0f, 0f));
 

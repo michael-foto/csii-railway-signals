@@ -8,7 +8,7 @@
     "components": {
         "$id": 1,
         "$type": "1|System.Collections.Generic.List`1[[Game.Prefabs.ComponentBase, Game]], mscorlib",
-        "$rlength": 2,
+        "$rlength": 1,
         "$rcontent": [
             {
                 "$id": 2,
@@ -25,13 +25,6 @@
                     "min": 0,
                     "max": 0
                 }
-            },
-            {
-                "$id": 3,
-                "$type": "4|RailwaySignals.Prefabs.RailwaySignalObject, railway-signals",
-                "name": "RailwaySignalObject",
-                "active": true,
-                "m_Asset": 2
             }
         ]
     },

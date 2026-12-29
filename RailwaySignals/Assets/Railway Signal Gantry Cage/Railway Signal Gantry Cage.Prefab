@@ -8,15 +8,8 @@
     "components": {
         "$id": 1,
         "$type": "1|System.Collections.Generic.List`1[[Game.Prefabs.ComponentBase, Game]], mscorlib",
-        "$rlength": 1,
+        "$rlength": 0,
         "$rcontent": [
-            {
-                "$id": 2,
-                "$type": "2|RailwaySignals.Prefabs.RailwaySignalObject, railway-signals",
-                "name": "RailwaySignalObject",
-                "active": true,
-                "m_Asset": 4
-            }
         ]
     },
     "m_Meshes": {

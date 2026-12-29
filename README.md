@@ -13,7 +13,9 @@ This mod comes with two main types of signal assets:
 
 ### Bundling them with the mod
 
-To update or replace the assets, copy each exported asset's files into this project's `Assets/` folder. An asset is a set of files sharing a name: `.Prefab`, `.Geometry`, `.Surface`, `.Texture`. The build copies the folder into the deployed mod directory if 
+To update or replace the assets, copy each exported asset's files into this project's `Assets/` folder. An asset is a set of files sharing a name: `.Prefab`, `.Geometry`, `.Surface`, `.Texture`. The build copies the folder into the deployed mod directory if `DeployAssets` is `true`, as it is in the `PublishNewVersion` profile.
+
+The mod finds each piece by its prefab name, so a replacement keeps the name of the asset it replaces: `Railway Signal Line Side`, `Railway Signal Home Lamp`, `Railway Signal Automatic Lamp`, `Railway Signal Gantry` and `Railway Signal Gantry Cage`. Leave components from the mod's own code off the prefabs: the game can read a Paradox mod's prefabs before it loads the mod's DLL, and drops any component it can't resolve.
 
 ## Placement
 
@@ -31,6 +33,8 @@ While Victorian Railways practice is largely followed, for more variety in-game,
 Typical practice would have all signals with no route explicitly booked showing a stop aspect.  This would make almost all signals in-game display stop at almost all times so signals default to clear if the track is not occupied.
 
 Medium speed applies where the track a train is booked over turns sharply, is posted slow, or is short enough that the geometry is what limits speed, typically around diverging routes and yard pointwork.  If a signal is protecting a turnout off a main line, it will only display medium speed if a train is booked/routed into that turnout, defaulting to normal speed.
+
+A signal with a train booked over it is only held at stop by that train's own road, so trains booked into different platforms do not hold each other at a station's crossovers. Where two roads do conflict, the train already granted its road keeps it, and otherwise the train nearer its signal goes first.
 
 ## Configuration
 

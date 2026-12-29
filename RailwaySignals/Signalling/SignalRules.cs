@@ -160,6 +160,23 @@ namespace RailwaySignals.Signalling
         }
 
         /// <summary>
+        /// Orders two trains wanting roads that conflict, or wanting the same signal; negative when
+        /// the first goes first. A road granted on the last pass is kept, so one is never taken back
+        /// from a train already running on it. Otherwise the train nearer its signal goes first,
+        /// which is also the one a signal shared by two trains is being cleared for.
+        /// </summary>
+        /// <param name="keptA">The first train was granted a road over this same signal last pass.</param>
+        /// <param name="distanceA">Metres from the first train's front to its signal.</param>
+        public static int CompareRoutePriority(bool keptA, float distanceA, bool keptB, float distanceB)
+        {
+            if (keptA != keptB)
+            {
+                return keptA ? -1 : 1;
+            }
+            return distanceA.CompareTo(distanceB);
+        }
+
+        /// <summary>
         /// Whether to hold a train short of a lane entering this signal's block.
         /// <para>
         /// A lane booked to another signal is left alone. Otherwise a signal at danger because of

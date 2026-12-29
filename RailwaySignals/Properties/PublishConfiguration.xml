@@ -46,6 +46,9 @@ enough that the geometry is what limits speed, typically around diverging routes
 If a signal is protecting a turnout off a main line, it will only display medium speed if a train is
 booked/routed into that turnout, defaulting to normal speed.
 
+A signal with a train booked over it is only held at stop by that train's own road, so trains booked
+into different platforms do not hold each other at a station's crossovers.
+
 ## Configuration
 
 ### Trains obey signals
@@ -79,11 +82,11 @@ This mod is still in beta and early feedback, performance testing and bug huntin
 	<Tag Value="Track" />
 	<Tag Value="Prop" />
 	<!--Link to the forum post where the mod can be discussed-->
-	<ForumLink Value="" />
+	<ForumLink Value="https://forum.paradoxplaza.com/forum/threads/railway-signals.1940816/" />
 	<!--Version of the mod-->
-	<ModVersion Value="0.3.1" />
+	<ModVersion Value="0.3.4" />
 	<!--Recommended version of the base game to use the mod-->
-	<GameVersion Value="1.6.*" />
+	<GameVersion Value="1.7.*" />
 	<!--Dependency for the mod, can be set multiple times-->
 	<!--<Dependency Id="" />-->
 	<!--Required DLC, can be set multiple times. Supported values are "Landmark Buildings", "San Fransisco Set", "Beach Properties", "Urban Promenades", "Modern Architecture"-->
@@ -91,10 +94,13 @@ This mod is still in beta and early feedback, performance testing and bug huntin
 	<!--Change log for new version. Single line or multi line. Supports minimal markdown subset-->
 	<ChangeLog>
 ## Bugfixes
-- Changes made in the options menu are now saved. Previously they could be written to another mod's settings file and lost on restart.
+- Fixed no signals being placed on the first launch after installing or updating the mod, until the game was restarted. If the game skips the signal assets, the mod now loads them itself.
+
+## Changes
+- A notice in the main menu says when the mod has had to load its signal assets itself. If they cannot be loaded, a warning says no signals will be placed.
 	</ChangeLog>
 	<!--External link, can be set multiple times. supported types are "discord", "github", "youtube", "twitch", "x", "paypal", "patreon", "buymeacoffee", "kofi", "crowdin", "gitlab", "gofundme"-->
 	<ExternalLink Type="github" Url="https://github.com/michael-foto/csii-railway-signals" />
 	<!--Supported values Public, Private, Unlisted-->
-	<AccessLevel Value="Unlisted" />
+	<AccessLevel Value="Public" />
 </Publish>
