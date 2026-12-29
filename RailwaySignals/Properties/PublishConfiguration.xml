@@ -95,6 +95,7 @@ This mod is still in beta and early feedback, performance testing and bug huntin
 	<ChangeLog>
 ## Bugfixes
 - Fixed no signals being placed for some players of the Paradox Mods version. When Paradox Mods finished loading late in the game's startup, the signal assets were not recognised.
+- Fixed signals and gantries leaning with the track on a gradient. They now stand upright, like the overhead wiring masts.
 	</ChangeLog>
 	<!--External link, can be set multiple times. supported types are "discord", "github", "youtube", "twitch", "x", "paypal", "patreon", "buymeacoffee", "kofi", "crowdin", "gitlab", "gofundme"-->
 	<ExternalLink Type="github" Url="https://github.com/michael-foto/csii-railway-signals" />
