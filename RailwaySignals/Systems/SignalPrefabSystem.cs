@@ -1,8 +1,8 @@
 using System;
+using System.Collections.Generic;
 using Game;
 using Game.Common;
 using Game.Prefabs;
-using RailwaySignals.Prefabs;
 using RailwaySignals.Signalling;
 using Unity.Collections;
 using Unity.Entities;
@@ -10,13 +10,24 @@ using Unity.Entities;
 namespace RailwaySignals.Systems
 {
     /// <summary>
-    /// Finds the object prefabs the mod's own signal assets are built from. Each one carries a
-    /// <see cref="RailwaySignalObject"/> component naming which piece it is, so the whole set comes
-    /// back from one query and nothing has to be matched by name.
+    /// Finds the object prefabs the mod's own signal assets are built from, by the names their
+    /// .Prefab files give them. The files hold no component type from the mod's DLL: the game can
+    /// read a Paradox mod's prefabs before it loads the DLL, and drops any type it cannot resolve.
     /// </summary>
     public partial class SignalPrefabSystem : GameSystemBase
     {
         public static readonly int kAssetCount = Enum.GetValues(typeof(SignalAsset)).Length;
+
+        private static readonly Dictionary<string, SignalAsset> kAssetsByName = new Dictionary<string, SignalAsset>
+        {
+            { "Railway Signal Line Side", SignalAsset.Mast },
+            { "Railway Signal Home Lamp", SignalAsset.HomeHead },
+            { "Railway Signal Automatic Lamp", SignalAsset.AutomaticHead },
+            { "Railway Signal Gantry", SignalAsset.Gantry },
+            { "Railway Signal Gantry Cage", SignalAsset.GantryCage }
+        };
+
+        private PrefabSystem m_PrefabSystem;
 
         private EntityQuery m_Query;
 
@@ -27,9 +38,10 @@ namespace RailwaySignals.Systems
         protected override void OnCreate()
         {
             base.OnCreate();
+            m_PrefabSystem = World.GetOrCreateSystemManaged<PrefabSystem>();
             m_Query = GetEntityQuery(new EntityQueryDesc
             {
-                All = new[] { ComponentType.ReadOnly<RailwaySignalObjectData>(), ComponentType.ReadOnly<ObjectData>() },
+                All = new[] { ComponentType.ReadOnly<PrefabData>(), ComponentType.ReadOnly<ObjectData>() },
                 None = new[] { ComponentType.ReadOnly<Deleted>() }
             });
         }
@@ -70,21 +82,25 @@ namespace RailwaySignals.Systems
             NativeArray<Entity> entities = m_Query.ToEntityArray(Allocator.Temp);
             for (int i = 0; i < entities.Length; i++)
             {
-                var asset = (int)EntityManager.GetComponentData<RailwaySignalObjectData>(entities[i]).m_Asset;
-                if (m_Prefabs[asset] != Entity.Null)
+                if (!m_PrefabSystem.TryGetPrefab(entities[i], out PrefabBase prefab)
+                    || !kAssetsByName.TryGetValue(prefab.name, out SignalAsset asset))
                 {
-                    Mod.log.Warn($"More than one prefab claims to be the {(SignalAsset)asset}; using the first found.");
                     continue;
                 }
-                m_Prefabs[asset] = entities[i];
+                if (m_Prefabs[(int)asset] != Entity.Null)
+                {
+                    Mod.log.Warn($"More than one prefab is named {prefab.name}; using the first found.");
+                    continue;
+                }
+                m_Prefabs[(int)asset] = entities[i];
             }
             entities.Dispose();
 
-            for (int i = 0; i < m_Prefabs.Length; i++)
+            foreach (KeyValuePair<string, SignalAsset> pair in kAssetsByName)
             {
-                if (m_Prefabs[i] == Entity.Null)
+                if (m_Prefabs[(int)pair.Value] == Entity.Null)
                 {
-                    Mod.log.Warn($"No prefab is marked as the {(SignalAsset)i}, so none will be placed.");
+                    Mod.log.Warn($"No prefab named {pair.Key} is loaded, so no {pair.Value} will be placed.");
                 }
             }
             m_Resolved = true;

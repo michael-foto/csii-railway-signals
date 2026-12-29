@@ -2,10 +2,9 @@
 
 	<PropertyGroup>
 		<!--
-		  Pinned, not derived from the project file name. Three things are keyed to this exact
-		  string: the $type assembly reference in every Assets/**.Prefab, the toolchain's
-		  DeployDir ($(LocalModsPath)\$(TargetName)), and the PDX publish configuration.
-		  Renaming it stops the prefab tag component deserialising and orphans the installed mod.
+		  Pinned, not derived from the project file name. The toolchain's DeployDir
+		  ($(LocalModsPath)\$(TargetName)) and the PDX publish configuration are keyed to this
+		  exact string, so renaming it orphans the installed mod.
 		-->
 		<AssemblyName>railway-signals</AssemblyName>
 		<Configurations>Debug;Release</Configurations>

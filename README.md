@@ -13,7 +13,9 @@ This mod comes with two main types of signal assets:
 
 ### Bundling them with the mod
 
-To update or replace the assets, copy each exported asset's files into this project's `Assets/` folder. An asset is a set of files sharing a name: `.Prefab`, `.Geometry`, `.Surface`, `.Texture`. The build copies the folder into the deployed mod directory if 
+To update or replace the assets, copy each exported asset's files into this project's `Assets/` folder. An asset is a set of files sharing a name: `.Prefab`, `.Geometry`, `.Surface`, `.Texture`. The build copies the folder into the deployed mod directory if `DeployAssets` is `true`, as it is in the `PublishNewVersion` profile.
+
+The mod finds each piece by its prefab name, so a replacement keeps the name of the asset it replaces: `Railway Signal Line Side`, `Railway Signal Home Lamp`, `Railway Signal Automatic Lamp`, `Railway Signal Gantry` and `Railway Signal Gantry Cage`. Leave components from the mod's own code off the prefabs: the game can read a Paradox mod's prefabs before it loads the mod's DLL, and drops any component it can't resolve.
 
 ## Placement
 
